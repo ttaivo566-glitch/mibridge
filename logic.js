@@ -1,4 +1,5 @@
-var LOGIC_VERSION = 2;
+var LOGIC_VERSION = 3;
+var DEBUG = true; // true: thêm dòng dữ liệu gốc của Maps vào thông báo để kiểm tra
 var DIST = /(\d+(?:[.,]\d+)?)\s*(km|mi|ft|yd|m)\b/i;
 var START_DIST = /^\s*\d+(?:[.,]\d+)?\s*(km|mi|ft|yd|m)\b/i;
 var ETA = /(phút|giờ|\bmin\b|\bhrs?\b|\d{1,2}:\d{2}|ETA)/i;
@@ -69,6 +70,9 @@ function onNav(itemsStr, cfgStr, stateStr) {
 
   var rest = items.filter(function (x) { return x !== distItem; });
   var cand = rest.filter(function (x) { return !ETA.test(x); });
+  // Maps có thể ghi khoảng cách và chỉ dẫn chung 1 dòng: "200 m · Rẽ phải vào X" -> tách phần chỉ dẫn
+  var remainder = distItem.replace(DIST, ' ').replace(/^[\s·•|:,\-\u2013\u2014]+|[\s·•|:,\-\u2013\u2014]+$/g, '').replace(/\s+/g, ' ').trim();
+  if (remainder.length > 2 && !ETA.test(remainder)) cand.unshift(remainder);
   var instr = (cand.length ? cand[0] : rest.join(' ')).trim();
   if (instr === '' && lastInstr === '') return result(null);
 
@@ -77,8 +81,10 @@ function onNav(itemsStr, cfgStr, stateStr) {
   var farStep = cfg.farStep || 500;
   var bucket = d <= 25 ? 0 : (d <= range ? Math.ceil(d / step) * step : 1e9);
   var far = d > range ? Math.floor(d / farStep) * farStep : 1e9;
-  var street = streetOf(instr);
   var action = actionOf(instr);
+  var street = streetOf(instr);
+  // Chỉ có tên đường trơn (hướng rẽ nằm ở biểu tượng) -> coi cả dòng là tên đường
+  if (!street && action === 'Chỉ đường' && instr.length > 1 && instr.length < 60) street = instr;
   if (action === 'Đi thẳng' && street) road = street; // đi thẳng trên đường nào thì đang ở đường đó
   var isNew = instr !== lastInstr || d > lastDist + 60;
   var alert = null;
@@ -102,5 +108,6 @@ function onNav(itemsStr, cfgStr, stateStr) {
     if (road) alert = { title: road, text: 'Còn ' + fmtDist(d) + ': ' + instr };
   }
   lastDist = d;
+  if (alert && DEBUG) alert.text += '\n#' + items.join(' | ');
   return result(alert);
 }
