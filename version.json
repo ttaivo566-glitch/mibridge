@@ -1,1 +1,1 @@
-{"version": 3, "js": "logic.js", "notes": "Tách chỉ dẫn khỏi dòng khoảng cách, thêm dữ liệu gỡ lỗi", "step": 50, "range": 300}
+{"version": 4, "js": "logic.js", "notes": "Báo gọn: còn 20 m rẽ, đang đi đường (N m), sắp đến nơi", "step": 50, "range": 300}
