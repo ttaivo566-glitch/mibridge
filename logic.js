@@ -1,10 +1,13 @@
-var LOGIC_VERSION = 3;
-var DEBUG = true; // true: thêm dòng dữ liệu gốc của Maps vào thông báo để kiểm tra
+var LOGIC_VERSION = 4;
+var DEBUG = false;   // true: thêm dòng dữ liệu gốc của Maps vào thông báo để kiểm tra
+var TURN_AT = 20;    // báo "còn 20 m nữa rẽ..." khi còn <= 20 m tới ngã rẽ
+var DEST_AT = 10;    // báo sắp đến nơi khi còn <= 10 m
 var DIST = /(\d+(?:[.,]\d+)?)\s*(km|mi|ft|yd|m)\b/i;
 var START_DIST = /^\s*\d+(?:[.,]\d+)?\s*(km|mi|ft|yd|m)\b/i;
 var ETA = /(phút|giờ|\bmin\b|\bhrs?\b|\d{1,2}:\d{2}|ETA)/i;
+var DEST = /(đã đến|đến nơi|điểm đến|đích|arrived|destination)/i;
 
-// Chỉ giữ ký tự band hiển thị được (chữ Latin + tiếng Việt), bỏ mũi tên/emoji gây ô vuông
+// Chỉ giữ ký tự band hiển thị được (chữ Latin + tiếng Việt)
 function clean(s) {
   return String(s).replace(/[^\u0020-\u024F\u0300-\u036F\u1E00-\u1EFF\u2013\u2014\u2018-\u201D]/g, '')
     .replace(/\s+/g, ' ').trim();
@@ -47,67 +50,76 @@ function fmtDist(m) {
 
 function onNav(itemsStr, cfgStr, stateStr) {
   var items = JSON.parse(itemsStr).map(clean).filter(function (x) { return x; });
-  var cfg = JSON.parse(cfgStr);
   var st = JSON.parse(stateStr) || {};
   var lastInstr = st.lastInstr || '';
   var lastStreet = st.lastStreet || '';
   var road = st.road || '';
-  var lastBucket = st.lastBucket === undefined ? 1e9 : st.lastBucket;
-  var lastFar = st.lastFar === undefined ? 1e9 : st.lastFar;
   var lastDist = st.lastDist === undefined ? 1e9 : st.lastDist;
+  var nearDone = !!st.nearDone;
+  var destDone = !!st.destDone;
 
   function result(alert) {
+    if (alert && DEBUG) alert.text += '\n#' + items.join(' | ');
     return JSON.stringify({ alert: alert, state: {
       lastInstr: lastInstr, lastStreet: lastStreet, road: road,
-      lastBucket: lastBucket, lastFar: lastFar, lastDist: lastDist } });
+      lastDist: lastDist, nearDone: nearDone, destDone: destDone } });
   }
 
   var distItem = null, i;
   for (i = 0; i < items.length; i++) if (START_DIST.test(items[i])) { distItem = items[i]; break; }
   if (distItem === null) for (i = 0; i < items.length; i++) if (parseDist(items[i]) !== null) { distItem = items[i]; break; }
-  if (distItem === null) return result(null);
+
+  // Không còn khoảng cách nhưng Maps báo đã đến nơi
+  if (distItem === null) {
+    if (!destDone && DEST.test(items.join(' '))) {
+      destDone = true;
+      return result({ title: 'Đã đến nơi', text: '' });
+    }
+    return result(null);
+  }
   var d = parseDist(distItem);
 
   var rest = items.filter(function (x) { return x !== distItem; });
   var cand = rest.filter(function (x) { return !ETA.test(x); });
-  // Maps có thể ghi khoảng cách và chỉ dẫn chung 1 dòng: "200 m · Rẽ phải vào X" -> tách phần chỉ dẫn
   var remainder = distItem.replace(DIST, ' ').replace(/^[\s·•|:,\-\u2013\u2014]+|[\s·•|:,\-\u2013\u2014]+$/g, '').replace(/\s+/g, ' ').trim();
   if (remainder.length > 2 && !ETA.test(remainder)) cand.unshift(remainder);
   var instr = (cand.length ? cand[0] : rest.join(' ')).trim();
   if (instr === '' && lastInstr === '') return result(null);
 
-  var step = Math.max(10, cfg.step || 50);
-  var range = cfg.range || 300;
-  var farStep = cfg.farStep || 500;
-  var bucket = d <= 25 ? 0 : (d <= range ? Math.ceil(d / step) * step : 1e9);
-  var far = d > range ? Math.floor(d / farStep) * farStep : 1e9;
   var action = actionOf(instr);
   var street = streetOf(instr);
-  // Chỉ có tên đường trơn (hướng rẽ nằm ở biểu tượng) -> coi cả dòng là tên đường
   if (!street && action === 'Chỉ đường' && instr.length > 1 && instr.length < 60) street = instr;
-  if (action === 'Đi thẳng' && street) road = street; // đi thẳng trên đường nào thì đang ở đường đó
-  var isNew = instr !== lastInstr || d > lastDist + 60;
-  var alert = null;
 
-  function nearAlert(dist, now) {
-    var lines = [instr];
-    if (road && road !== street) lines.push('Đang ở: ' + road);
-    return { title: action + ' ' + (now ? 'ngay!' : fmtDist(dist)), text: lines.join('\n') };
-  }
+  var alert = null;
+  var isNew = instr !== lastInstr || d > lastDist + 60;
 
   if (isNew) {
-    // Đã qua ngã rẽ trước đó -> đường hiện tại là đường của chỉ dẫn trước
-    if (instr !== lastInstr && lastStreet && lastDist <= 150) road = lastStreet;
-    lastInstr = instr; lastStreet = street; lastBucket = bucket; lastFar = far;
-    alert = nearAlert(bucket > 0 && bucket < 1e9 ? bucket : d, bucket === 0);
-  } else if (bucket < lastBucket) {
-    lastBucket = bucket;
-    alert = nearAlert(bucket, bucket === 0);
-  } else if (far < lastFar) {
-    lastFar = far;
-    if (road) alert = { title: road, text: 'Còn ' + fmtDist(d) + ': ' + instr };
+    var newRoad = false;
+    if (instr !== lastInstr && lastStreet && lastDist <= 150) {
+      // Vừa qua ngã rẽ -> đang đi trên đường của chỉ dẫn trước
+      road = lastStreet; newRoad = true;
+    } else if (action === 'Đi thẳng' && street && street !== road) {
+      road = street; newRoad = true;
+    }
+    lastInstr = instr; lastStreet = street; nearDone = false;
+    if (action !== 'Đến nơi') destDone = false;
+    // d lúc này = quãng đường còn phải đi trên đường hiện tại theo lộ trình
+    if (newRoad && road) alert = { title: 'Đang đi', text: road + ' (' + fmtDist(d) + ')' };
   }
   lastDist = d;
-  if (alert && DEBUG) alert.text += '\n#' + items.join(' | ');
+
+  if (!nearDone) {
+    if (action === 'Đến nơi') {
+      if (d <= DEST_AT && !destDone) {
+        destDone = true; nearDone = true;
+        alert = { title: 'Sắp đến nơi', text: 'Còn ' + fmtDist(d) };
+      }
+    } else if (d <= TURN_AT) {
+      nearDone = true;
+      var what = action === 'Chỉ đường' ? '' : ' ' + action.toLowerCase();
+      var txt = street ? (action === 'Đi thẳng' ? 'trên ' : 'vào ') + street : '';
+      alert = { title: 'Còn ' + TURN_AT + ' m nữa' + what, text: txt };
+    }
+  }
   return result(alert);
 }
