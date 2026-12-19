@@ -1,1 +1,1 @@
-{"version": 4, "js": "logic.js", "notes": "Báo gọn: còn 20 m rẽ, đang đi đường (N m), sắp đến nơi", "step": 50, "range": 300}
+{"version": 6, "js": "logic.js", "notes": "Đi bộ, báo lệch đường, rút gọn tên, GPS tên đường", "step": 50, "range": 300}
