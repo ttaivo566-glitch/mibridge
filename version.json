@@ -1,1 +1,1 @@
-{"version": 2, "js": "logic.js", "notes": "Bỏ ký hiệu lỗi font, thêm tên đường", "step": 50, "range": 300}
+{"version": 3, "js": "logic.js", "notes": "Tách chỉ dẫn khỏi dòng khoảng cách, thêm dữ liệu gỡ lỗi", "step": 50, "range": 300}
