@@ -1,1 +1,1 @@
-{"version": 8, "js": "logic.js", "notes": "Cảnh báo quá tốc độ (trên 50 km/h)", "step": 50, "range": 300}
+{"version": 10, "js": "logic.js", "notes": "Báo sớm 150 m, báo ngay khi tới ngã rẽ, sửa tra tên đường", "step": 50, "range": 300}
