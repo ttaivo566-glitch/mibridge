@@ -1,7 +1,8 @@
-var LOGIC_VERSION = 7;
+var LOGIC_VERSION = 8;
 var DEBUG = false;        // true: thêm dòng dữ liệu gốc của Maps vào thông báo
 var TURN_AT = 50;         // mặc định: báo "còn ... m nữa rẽ" khi còn <= 50 m (chỉnh trong app)
 var DEST_AT = 20;         // mặc định: báo sắp đến nơi khi còn <= 20 m (chỉnh trong app)
+var SPEED_AT = 50;        // mặc định: cảnh báo khi tốc độ trên 50 km/h (chỉnh trong app)
 var SHORTEN = true;       // rút gọn tên đường
 var DIST = /(\d+(?:[.,]\d+)?)\s*(km|mi|ft|yd|m)\b/i;
 var START_DIST = /^\s*\d+(?:[.,]\d+)?\s*(km|mi|ft|yd|m)\b/i;
@@ -215,4 +216,24 @@ function onGps(infoStr, cfgStr, gstStr, navStr) {
     g.seen = seen;
   }
   return JSON.stringify({ alerts: alerts, state: g });
+}
+
+// Tốc độ: info = {kmh, t}. Chỉ báo khi vượt ngưỡng (2 lần đọc liên tiếp), tối đa 1 lần mỗi 30 giây.
+function onSpeed(infoStr, cfgStr, sstStr) {
+  var info = JSON.parse(infoStr), cfg = JSON.parse(cfgStr);
+  var s = JSON.parse(sstStr) || {};
+  var thr = cfg.speedAt || SPEED_AT;
+  var kmh = info.kmh || 0, now = info.t || 0;
+  var alert = null;
+  if (cfg.walk) { s.cnt = 0; return JSON.stringify({ alert: null, state: s }); }
+  if (kmh > thr) {
+    s.cnt = (s.cnt || 0) + 1;
+    if (s.cnt >= 2 && now - (s.last || 0) > 30000) {
+      s.last = now;
+      alert = { title: 'Tốc độ hiện tại: ' + Math.round(kmh) + ' km/h', text: '', slot: 'speed', feature: 'speed' };
+    }
+  } else if (kmh <= thr - 2) {
+    s.cnt = 0;
+  }
+  return JSON.stringify({ alert: alert, state: s });
 }
