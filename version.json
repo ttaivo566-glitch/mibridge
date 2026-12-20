@@ -1,1 +1,1 @@
-{"version": 6, "js": "logic.js", "notes": "Đi bộ, báo lệch đường, rút gọn tên, GPS tên đường", "step": 50, "range": 300}
+{"version": 7, "js": "logic.js", "notes": "Báo rẽ 50 m (chỉnh được), sửa báo đến nơi nhầm, lịch sử thông báo", "step": 50, "range": 300}
