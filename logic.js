@@ -1,15 +1,14 @@
-var LOGIC_VERSION = 6;
-var DEBUG = false;        // true: thêm dòng dữ liệu gốc của Maps vào thông báo để kiểm tra
-var TURN_AT = 20;         // xe: báo "còn 20 m nữa rẽ..."
-var DEST_AT = 10;         // xe: báo sắp đến nơi
-var WALK_TURN_AT = 10;    // đi bộ
-var WALK_DEST_AT = 5;
+var LOGIC_VERSION = 7;
+var DEBUG = false;        // true: thêm dòng dữ liệu gốc của Maps vào thông báo
+var TURN_AT = 50;         // mặc định: báo "còn ... m nữa rẽ" khi còn <= 50 m (chỉnh trong app)
+var DEST_AT = 20;         // mặc định: báo sắp đến nơi khi còn <= 20 m (chỉnh trong app)
 var SHORTEN = true;       // rút gọn tên đường
 var DIST = /(\d+(?:[.,]\d+)?)\s*(km|mi|ft|yd|m)\b/i;
 var START_DIST = /^\s*\d+(?:[.,]\d+)?\s*(km|mi|ft|yd|m)\b/i;
 var ETA = /(phút|giờ|\bmin\b|\bhrs?\b|\d{1,2}:\d{2}|ETA)/i;
 var DEST = /(đã đến|đến nơi|điểm đến|đích|arrived|destination)/i;
-var REROUTE = /(tính lại|tìm (?:tuyến|lộ trình|đường)|reroute|rerouting|recalculat|finding (?:a )?(?:new|faster)? ?route)/i;
+var ARRIVED = /(bạn đã đến|đã đến nơi|đã đến đích|bạn đã tới|you have arrived|you've arrived|\barrived\b)/i;
+var REROUTE = /(tính (?:toán )?lại|tìm (?:một )?(?:tuyến|lộ trình|đường)|(?:lộ trình|tuyến đường) mới|reroute|rerouting|recalculat|finding (?:a )?(?:new|faster)? ?route)/i;
 
 // Chỉ giữ ký tự band hiển thị được (chữ Latin + tiếng Việt)
 function clean(s) {
@@ -70,27 +69,33 @@ function onNav(itemsStr, cfgStr, stateStr) {
   var st = JSON.parse(stateStr) || {};
   var lastInstr = st.lastInstr || '';
   var lastStreet = st.lastStreet || '';
+  var lastAction = st.lastAction || '';
   var road = st.road || '';
   var lastDist = st.lastDist === undefined ? 1e9 : st.lastDist;
   var nearDone = !!st.nearDone;
   var destDone = !!st.destDone;
   var rerouting = !!st.rerouting;
   var walk = !!cfg.walk;
-  var turnAt = walk ? WALK_TURN_AT : TURN_AT;
-  var destAt = walk ? WALK_DEST_AT : DEST_AT;
+  var turnAt = cfg.turnAt || TURN_AT;
+  var destAt = cfg.destAt || DEST_AT;
+  if (walk) { turnAt = Math.max(10, Math.round(turnAt / 2)); destAt = Math.max(5, Math.round(destAt / 2)); }
+  var dbg = { turnAt: turnAt, destAt: destAt };
 
   function result(alert) {
     if (alert && DEBUG) alert.text += '\n#' + items.join(' | ');
-    return JSON.stringify({ alert: alert, state: {
-      lastInstr: lastInstr, lastStreet: lastStreet, road: road,
+    return JSON.stringify({ alert: alert, dbg: dbg, state: {
+      lastInstr: lastInstr, lastStreet: lastStreet, lastAction: lastAction, road: road,
       lastDist: lastDist, nearDone: nearDone, destDone: destDone, rerouting: rerouting } });
   }
 
-  // Đi lệch đường: Maps đang tính lại lộ trình
-  if (REROUTE.test(items.join(' '))) {
+  var joined = items.join(' ');
+
+  // Maps đang tính lại lộ trình
+  if (REROUTE.test(joined)) {
+    dbg.note = 'chữ tính lại lộ trình';
     if (!rerouting) {
       rerouting = true;
-      return result({ title: 'Đi lệch đường', text: 'Đang tìm đường mới' });
+      return result({ title: 'Đi lệch đường', text: 'Đang tìm đường mới', feature: 'reroute' });
     }
     return result(null);
   }
@@ -99,11 +104,14 @@ function onNav(itemsStr, cfgStr, stateStr) {
   for (i = 0; i < items.length; i++) if (START_DIST.test(items[i])) { distItem = items[i]; break; }
   if (distItem === null) for (i = 0; i < items.length; i++) if (parseDist(items[i]) !== null) { distItem = items[i]; break; }
 
-  // Không còn khoảng cách nhưng Maps báo đã đến nơi
+  // Không có khoảng cách: chỉ báo "đã đến nơi" khi trước đó đã ở rất gần đích
   if (distItem === null) {
-    if (!destDone && DEST.test(items.join(' '))) {
+    var arrived = ARRIVED.test(joined) && !/\d{1,2}:\d{2}/.test(joined);
+    var closeBefore = (lastAction === 'Đến nơi' && lastDist <= 100) || lastDist <= 30;
+    dbg.note = 'không có khoảng cách; arrived=' + arrived + '; gầnTrước=' + closeBefore;
+    if (!destDone && arrived && closeBefore) {
       destDone = true;
-      return result({ title: 'Đã đến nơi', text: '' });
+      return result({ title: 'Đã đến nơi', text: '', feature: 'dest' });
     }
     return result(null);
   }
@@ -113,51 +121,61 @@ function onNav(itemsStr, cfgStr, stateStr) {
   var cand = rest.filter(function (x) { return !ETA.test(x); });
   var remainder = distItem.replace(DIST, ' ').replace(/^[\s·•|:,\-\u2013\u2014]+|[\s·•|:,\-\u2013\u2014]+$/g, '').replace(/\s+/g, ' ').trim();
   if (remainder.length > 2 && !ETA.test(remainder)) cand.unshift(remainder);
-  var instr = (cand.length ? cand[0] : rest.join(' ')).trim();
-  if (instr === '' && lastInstr === '') return result(null);
+  var instr = cand.length ? cand[0].trim() : lastInstr;
+  if (instr === '') { dbg.note = 'không có chỉ dẫn'; return result(null); }
 
   var action = actionOf(instr);
   var street = streetOf(instr);
   if (!street && action === 'Chỉ đường' && instr.length > 1 && instr.length < 60) street = instr;
+  dbg.d = d; dbg.instr = instr; dbg.action = action; dbg.street = street;
 
   var wasRerouting = rerouting;
-  if (wasRerouting) { rerouting = false; lastInstr = ''; lastStreet = ''; road = ''; }
+  var changed = instr !== lastInstr;
+  var farJump = !changed && lastInstr !== '' && d > lastDist + 100;
+  var routeChanged = !wasRerouting && lastInstr !== '' && ((changed && lastDist > 300) || farJump);
+  if (wasRerouting) rerouting = false;
+  if (wasRerouting || routeChanged) { lastStreet = ''; road = ''; }
+  if (routeChanged) dbg.note = changed ? 'chỉ dẫn đổi khi còn xa' : 'khoảng cách tăng vọt';
 
-  var alert = null;
-  var isNew = instr !== lastInstr || d > lastDist + 60;
+  var roadAlert = null, nearAlert = null, routeAlert = null;
+  var isNew = changed || d > lastDist + 60;
 
   if (isNew) {
     var newRoad = false;
-    if (instr !== lastInstr && lastStreet && lastDist <= 150) {
+    if (changed && lastStreet && lastDist <= 150) {
       road = lastStreet; newRoad = true;     // vừa qua ngã rẽ -> đang đi trên đường của chỉ dẫn trước
     } else if (action === 'Đi thẳng' && street && street !== road) {
       road = street; newRoad = true;
     }
+    if (changed && !nearDone && lastDist <= 150 && lastInstr !== '' && !wasRerouting && !routeChanged) dbg.missed = 'qua ngã rẽ mà chưa báo';
     lastInstr = instr; lastStreet = street; nearDone = false;
     if (action !== 'Đến nơi') destDone = false;
-    if (newRoad && road) alert = { title: 'Đang đi', text: shortStreet(road) + ' (' + fmtDist(d) + ')', slot: 'road' };
+    if (newRoad && road) roadAlert = { title: 'Đang đi', text: shortStreet(road) + ' (' + fmtDist(d) + ')', slot: 'road', feature: 'road' };
   }
   lastDist = d;
+  lastAction = action;
 
   if (!nearDone) {
     if (action === 'Đến nơi') {
       if (d <= destAt && !destDone) {
         destDone = true; nearDone = true;
-        alert = { title: 'Sắp đến nơi', text: 'Còn ' + fmtDist(d) };
+        nearAlert = { title: 'Sắp đến nơi', text: 'Còn ' + fmtDist(d), feature: 'dest' };
       }
     } else if (d <= turnAt) {
       nearDone = true;
       var what = action === 'Chỉ đường' ? '' : ' ' + action.toLowerCase();
       var txt = street ? (action === 'Đi thẳng' ? 'trên ' : 'vào ') + shortStreet(street) : '';
-      alert = { title: 'Còn ' + turnAt + ' m nữa' + what, text: txt };
+      var shown = Math.max(5, Math.round(d / 5) * 5);
+      nearAlert = { title: 'Còn ' + shown + ' m nữa' + what, text: txt, feature: 'turn' };
     }
   }
 
-  if (wasRerouting && !alert) {
+  if (wasRerouting || routeChanged) {
     var tail = street ? (action === 'Đi thẳng' ? ' trên ' : ' vào ') + shortStreet(street) : '';
-    alert = { title: 'Có đường mới', text: (action === 'Chỉ đường' ? '' : action) + tail + ', ' + fmtDist(d) };
+    var body = (action === 'Chỉ đường' ? '' : action) + tail + ', ' + fmtDist(d);
+    routeAlert = { title: wasRerouting ? 'Có đường mới' : 'Lộ trình thay đổi', text: body, feature: 'reroute' };
   }
-  return result(alert);
+  return result(nearAlert || routeAlert || roadAlert);
 }
 
 // GPS: info = {road, cross[], t}; trả về {alerts:[...], state}
@@ -170,16 +188,14 @@ function onGps(infoStr, cfgStr, gstStr, navStr) {
   var navN = norm(nav.road || '');
   var alerts = [];
 
-  // Tên đường đang đi: cần thấy 2 lần liên tiếp để tránh nhiễu
   if (curN) {
     if (g.cand === curN) g.candCount = (g.candCount || 0) + 1; else { g.cand = curN; g.candCount = 1; }
     if (g.candCount >= 2 && g.roadN !== curN) {
       g.roadN = curN;
-      if (curN !== navN) alerts.push({ title: 'Đang đi', text: shortStreet(cur), slot: 'road' });
+      if (curN !== navN) alerts.push({ title: 'Đang đi', text: shortStreet(cur), slot: 'road', feature: 'road' });
     }
   }
 
-  // Đường cắt ngang (đang ở ngã giao)
   if (cfg.cross !== false) {
     var seen = g.seen || {};
     var cands = [];
@@ -193,7 +209,7 @@ function onGps(infoStr, cfgStr, gstStr, navStr) {
       cands = cands.slice(0, 2);
       cands.forEach(function (c) { seen[c.key] = now; });
       g.lastCross = now;
-      alerts.push({ title: 'Qua đường', text: cands.map(function (c) { return c.name; }).join(', '), slot: 'cross' });
+      alerts.push({ title: 'Qua đường', text: cands.map(function (c) { return c.name; }).join(', '), slot: 'cross', feature: 'cross' });
     }
     for (var k in seen) if (now - seen[k] > 300000) delete seen[k];
     g.seen = seen;
